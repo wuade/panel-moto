@@ -72,8 +72,19 @@ button, .key { font:inherit; color:inherit; text-decoration:none; border:0; touc
 #list em { font-style:normal; font-size:18px; color:var(--dim); white-space:nowrap; }
 #list p { padding:16px 4px; font-size:18px; color:var(--dim); }
 
+/* Pantalla completa: solo el mapa y lo necesario para seguir la ruta */
+.app.full { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:0; padding:0; }
+.full .keys, .full .zoom, .full #voice, .full #where, .full #stop { display:none; }
+.full .nav { border-radius:0; }
+.full .over { left:max(10px,env(safe-area-inset-left)); right:max(10px,env(safe-area-inset-right)); }
+.full .over.t { top:max(10px,env(safe-area-inset-top)); }
+.full .over.b { bottom:max(10px,env(safe-area-inset-bottom)); }
+.full #turn { flex:0 1 620px; }
+.full #note { left:max(10px,env(safe-area-inset-left)); }
+.full #map .maplibregl-ctrl-bottom-left { left:env(safe-area-inset-left); }
+
 @media (orientation:portrait) {
-  .app { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,62fr) minmax(0,38fr); }
+  .app:not(.full) { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,62fr) minmax(0,38fr); }
   .keys { grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); }
 }
 </style>
@@ -103,7 +114,8 @@ button, .key { font:inherit; color:inherit; text-decoration:none; border:0; touc
   </section>
 
   <nav class="keys" aria-label="Aplicaciones">
-    <a class="key" href="waze://"><svg viewBox="0 0 24 24"><path d="M3 11 21 3l-8 18-2.5-7.5z"/></svg><span>Waze</span></a>
+    <!-- Lo abre el atajo de iOS llamado «Radarbot» -->
+    <a class="key" href="shortcuts://run-shortcut?name=Radarbot"><svg viewBox="0 0 24 24"><path d="M12 13v8M8 21h8M8.500 16.500a5 5 0 1 1 7 0M5.500 19a9 9 0 1 1 13 0"/><circle cx="12" cy="13" r="1"/></svg><span>Radarbot</span></a>
     <a class="key" href="comgooglemaps://"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg><span>Google Maps</span></a>
     <a class="key" href="osmandmaps://"><svg viewBox="0 0 24 24"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.500 3.500 0 0 0 0-7H9a3.500 3.500 0 0 1 0-7h7"/></svg><span>Ruta GPX</span></a>
     <!-- Open GPX Tracker no admite enlaces: lo abre el atajo de iOS llamado «Grabar» -->
@@ -217,6 +229,8 @@ function makeMap(style) {
   const free = () => { follow = false; lastTouch = Date.now(); render(); };
   map.on('dragstart', free); map.on('wheel', free);
   map.on('touchstart', e => { if (e.points.length > 1) free(); });
+  map.doubleClickZoom.disable();
+  map.on('click', () => fullScreen(!full));
   const el = document.createElement('div'); el.className = 'me';
   el.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 2 20 21l-8-4.500L4 21z"/></svg>';
   marker = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' });
@@ -255,6 +269,14 @@ const zoom = d => {
 $('in').onclick = () => zoom(0.7);
 $('out').onclick = () => zoom(-0.7);
 $('center').onclick = () => { follow = true; camera(400); render(); };
+
+// Un toque en el mapa lo pone a pantalla completa; otro devuelve el menú.
+let full = false;
+function fullScreen(on) {
+  full = on; write('full', on); document.querySelector('.app').classList.toggle('full', on);
+  map?.resize(); camera(0);
+  if (on) say('Toca el mapa para ver el menú', 3000); else { flash.until = 0; render(); }
+}
 
 /* ---------- GPS ---------- */
 let fix = null, home = read('home', null), course = null, gpsError = '';
@@ -337,7 +359,7 @@ async function calculate(dest, again) {
   }
 }
 function startRoute(r, again) {
-  write('route', r); route = prepare({ ...r }); at = next = null; spoken = {}; offCount = 0; follow = true; flash.until = 0;
+  write('route', r); route = prepare({ ...r, from: { lat: fix.lat, lon: fix.lon } }); at = next = null; spoken = {}; offCount = 0; follow = true; flash.until = 0;
   speak((again ? 'Nueva ruta. ' : '') + r.steps[0].say);
   guide(); paintRoute(); camera(400); render(); saveRouteMap(route);
 }
@@ -402,7 +424,10 @@ function guide() {
   at = locate([(fix.lon - route.lo0) * route.k, (fix.lat - route.la0) * 110574]);
   const left = route.total - at.done;
   if (left < 30 && at.d < 60) { speak('Has llegado a tu destino'); endRoute(); say('Has llegado a tu destino', 12000); return; }
-  if (at.d > Math.max(OFF_ROUTE, fix.acc * 1.5)) {
+  // Al salir de un garaje o una plaza la ruta empieza lejos: no es salirse de ella.
+  route.waiting = !!route.from && at.d > OFF_ROUTE && dist(route.from, fix) < 150;
+  if (at.d <= OFF_ROUTE) route.from = null;
+  if (!route.waiting && at.d > Math.max(OFF_ROUTE, fix.acc * 1.5)) {
     if (++offCount >= 3 && Date.now() - lastCalc > 15000) { offCount = 0; calculate(route.dest, true); }
   } else offCount = 0;
   const i = route.steps.findIndex(s => route.cum[s.i] > at.done + 3);
@@ -497,7 +522,7 @@ function render() {
   if (!live) { text = gpsError || (fix ? 'Sin señal GPS' : 'Buscando GPS'); bad = !!(gpsError || fix); }
   else if (Date.now() < flash.until) { text = flash.text; bad = false; }
   else if (mapError) text = mapError;
-  else if (on && at && at.d > OFF_ROUTE) text = 'Fuera de ruta: a ' + far(at.d);
+  else if (on && at && at.d > OFF_ROUTE) { text = (route.waiting ? 'La ruta empieza a ' : 'Fuera de ruta: a ') + far(at.d); bad = !route.waiting; }
   else if (fix.acc > 40) text = 'GPS impreciso';
   const n = $('note'); n.className = bad ? 'bad' : '';
   if (n.textContent !== text) { n.replaceChildren(); if (text) { const s = document.createElement('span'); s.textContent = text; n.append(s); } }
@@ -530,6 +555,7 @@ if (DEMO) {                             // ?demo simula el GPS y recorre la ruta
   };
   demoStep(); window.demoTimer = setInterval(demoStep, 1000);
 }
+if (read('full', false)) fullScreen(true);
 voiceIcon(); roads(); render(); startGps(); keepAwake(); theme(); trimCache();
 navigator.storage?.persist?.().catch(() => {});
 setInterval(render, 1000); setInterval(theme, 60000);
