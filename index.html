@@ -130,6 +130,7 @@ button, .key { font:inherit; color:inherit; text-decoration:none; border:0; touc
       <button class="btn" type="button" id="close">Volver</button>
       <input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="Calle, pueblo o lugar" aria-label="Destino">
       <button class="btn" type="button" id="roads"></button>
+      <button class="btn" type="button" id="with"></button>
     </form>
     <div id="list"></div>
   </section>
@@ -465,7 +466,14 @@ function icon(st) {
 
 /* ---------- Buscar destino ---------- */
 let recents = read('recents', []), timer = 0, query = 0;
-const roads = () => { $('roads').textContent = avoid ? 'Sin autovías' : 'Con autovías'; };
+// Por defecto el destino se abre en Google Maps; el otro modo guía dentro del panel.
+let google = read('google', true);
+const roads = () => {
+  $('roads').textContent = avoid ? 'Sin autovías' : 'Con autovías'; $('roads').hidden = google;
+  $('with').textContent = google ? 'En Google Maps' : 'En el panel';
+};
+$('with').onclick = () => { google = !google; write('google', google); roads(); };
+let openUrl = url => { location.href = url; };
 $('roads').onclick = () => { avoid = !avoid; write('avoid', avoid); roads(); };
 function fill(places, empty) {
   const list = $('list'); list.replaceChildren();
@@ -477,9 +485,11 @@ function fill(places, empty) {
   }
 }
 function choose(x) {
-  speak('Calculando la ruta');          // iOS solo deja hablar si empieza con un toque
   recents = [x, ...recents.filter(r => r.name !== x.name || r.where !== x.where)].slice(0, 8); write('recents', recents);
-  $('q').blur(); $('find').hidden = true; calculate(x);
+  $('q').blur(); $('find').hidden = true;
+  if (google) return openUrl(`comgooglemaps://?daddr=${x.lat},${x.lon}&directionsmode=driving`);
+  speak('Calculando la ruta');          // iOS solo deja hablar si empieza con un toque
+  calculate(x);
 }
 const showRecents = () => { query++; fill(recents, 'Escribe un destino. Los últimos que uses aparecerán aquí.'); };
 async function search() {
