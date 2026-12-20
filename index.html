@@ -47,6 +47,14 @@ button.card:active, .key:active { background:#30353b; }
 .three h2 { font-size:16px; font-weight:500; color:var(--dim); }
 .three b { font-size:25px; font-weight:700; line-height:1.1; font-variant-numeric:tabular-nums; }
 .three b.text { font-size:20px; }
+#park { padding:0; }
+#parkInfo { display:flex; flex-direction:column; align-items:flex-start; flex:1; min-height:0; width:100%; background:none; padding:12px 14px 4px; overflow:hidden; }
+#parkInfo b { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; margin-top:5px; font-size:19px; line-height:1.15; }
+#parkInfo p { -webkit-line-clamp:1; margin-top:3px; font-size:15px; }
+.two { display:flex; gap:8px; padding:0 10px 10px; }
+.two button { flex:1; min-width:0; height:52px; border-radius:12px; background:#30353b; font-size:18px; font-weight:600; text-align:center; white-space:nowrap; }
+.two button:active { background:#4a515a; }
+#parkHere.go { background:var(--hot); color:#000; }
 .three p { font-size:16px; line-height:1.25; color:var(--dim); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 
 .keys { min-height:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(3,minmax(0,1fr)); gap:12px; }
@@ -70,6 +78,9 @@ button.card:active, .key:active { background:#30353b; }
 .row em { font-style:normal; font-size:18px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .say { padding:14px 4px; font-size:18px; line-height:1.4; color:var(--dim); }
 .acts { display:flex; flex-wrap:wrap; gap:10px; padding:12px 0; }
+.body.frame { overflow:hidden; padding-bottom:0; margin:0 -4px; }
+.frame iframe { display:block; width:100%; height:100%; border:0; border-radius:12px 12px 0 0; background:#fff; }
+.part { padding:22px 4px 4px; font-size:20px; font-weight:600; }
 .form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; padding:4px 2px; }
 .form label { font-size:17px; color:var(--dim); }
 .form input { display:block; width:100%; min-width:0; height:54px; margin-top:6px; padding:0 14px; font-size:20px; color:#fff; background:var(--key); border:2px solid var(--line); border-radius:12px; -webkit-appearance:none; appearance:none; }
@@ -95,7 +106,7 @@ button.card:active, .key:active { background:#30353b; }
     </button>
     <div class="three">
       <button class="card" id="gas"><h2>Gasolina</h2><b></b><p></p></button>
-      <button class="card" id="park"><h2>Aparcamiento</h2><b class="text"></b><p></p></button>
+      <div class="card" id="park"><button id="parkInfo"><h2>Aparcamiento</h2><b></b><p></p></button><div class="two"><button id="parkHere"></button><button id="parkGo">Ir</button></div></div>
       <button class="card" id="care"><h2>Mantenimiento</h2><b class="text"></b><p></p></button>
     </div>
   </section>
@@ -173,7 +184,7 @@ async function refresh(force) {
   try {
     try { place = await locate(500, 12000); write('place', place); gpsError = ''; } catch (e) { gpsError = gpsText(e); }
     render();
-    if (place) await Promise.all([loadWeather(force), loadGas(force)]);
+    if (place) await Promise.all([loadWeather(force), loadGas(force), nameStreet()]);
   } finally { busy = false; render(); }
 }
 
@@ -277,38 +288,96 @@ $('gas').onclick = openGas;
 
 /* ---------- Aparcamiento ---------- */
 let park = read('park', null), parking = false;
+// Un toque guarda el sitio actual. El anterior se conserva por si ha sido sin querer.
 async function savePark() {
-  if (parking) return; parking = true; render(); if (!$('sheet').hidden) toast('Guardando el sitio', 15000);
+  if (parking) return; parking = true; render();
   try {
-    const f = await locate(15, 15000);
-    const p = { lat: f.lat, lon: f.lon, acc: f.acc, t: Date.now(), note: '' };
-    if (write('park', p)) { park = p; place = f; write('place', f); toast(f.acc > 50 ? `Guardado, pero con un margen de ${Math.round(f.acc)} m` : 'Sitio guardado'); openPark(); }
+    const f = await locate(15, 15000), p = { lat: f.lat, lon: f.lon, acc: f.acc, t: Date.now(), note: '', addr: '' };
+    if (!write('park', p)) return;
+    if (park) write('parkOld', park);
+    park = p; place = f; write('place', f);
+    toast(f.acc > 50 ? `Guardado, pero con un margen de ${Math.round(f.acc)} m` : 'Sitio guardado');
+    parking = false; render(); await nameStreet();
   } catch (e) { toast(gpsText(e) + '. No se ha guardado el sitio.'); }
   finally { parking = false; render(); }
 }
-function drawPark() {
-  if (parking) put('park', 'Guardando', 'Espera un momento');
-  else if (!park) put('park', 'Guardar sitio', 'Toca al aparcar la moto');
-  else put('park', 'Volver a la moto', park.note || 'Aparcada ' + ago(park.t));
+async function nameStreet() {           // sin internet se completa la próxima vez que haya
+  const p = park; if (!p || p.addr) return;
+  try {
+    const j = await get(`https://photon.komoot.io/reverse?lat=${p.lat}&lon=${p.lon}&limit=5`, 12000);
+    const a = j.features.map(f => f.properties), x = a.find(q => q.street && q.housenumber) || a.find(q => q.street) || a.find(q => q.osm_key === 'highway' && q.name) || a[0];
+    if (!x || park !== p) return;
+    p.addr = [x.street || x.name, x.housenumber].filter(Boolean).join(' '); p.city = x.city || x.county || ''; write('park', p);
+  } catch {}
 }
+function drawPark() {
+  const [, b, small] = $('parkInfo').children, here = $('parkHere');
+  b.textContent = parking ? 'Buscando dónde estás' : park ? park.addr || 'Sitio guardado' : 'Sin guardar';
+  small.textContent = parking ? '' : park ? park.note || (park.addr && park.city ? `${park.city}, ${ago(park.t)}` : ago(park.t)) : '';
+  here.textContent = park ? 'Aquí' : 'Aparcar aquí'; here.className = park ? '' : 'go'; here.setAttribute('aria-label', 'Guardar que la moto está aquí');
+  here.disabled = parking; $('parkGo').hidden = !park; $('parkGo').setAttribute('aria-label', 'Ir andando hasta la moto');
+}
+$('parkHere').onclick = savePark;
+$('parkGo').onclick = () => route(park, 'walking');
 function openPark() {
   if (!park) return savePark();
   sheet('Dónde está la moto', body => {
     const at = new Date(park.t).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
-    body.append(el('p', { className: 'say', textContent: `Guardada el ${at} a las ${hhmm(park.t)}, con un margen de ${Math.max(5, Math.round(park.acc))} m.` }));
+    body.append(el('p', { className: 'say', textContent: `${park.addr ? [park.addr, park.city].filter(Boolean).join(', ') + '. ' : ''}Guardada el ${at} a las ${hhmm(park.t)}, con un margen de ${Math.max(5, Math.round(park.acc))} m.` }));
     const note = el('input', { value: park.note, placeholder: 'Planta, plaza, calle', maxLength: 80, autocomplete: 'off' });
     note.oninput = () => { park.note = note.value.trim(); write('park', park); drawPark(); };
     body.append(el('div', { className: 'form' }, el('label', { className: 'wide' }, 'Nota', note)));
     body.append(el('div', { className: 'acts' }, el('button', { className: 'btn go', textContent: 'Ir andando', onclick: () => route(park, 'walking') }),
-      el('button', { className: 'btn', textContent: 'Guardar sitio nuevo', onclick: savePark }),
+      read('parkOld', null) ? el('button', { className: 'btn', textContent: 'Recuperar el anterior', onclick: () => { const old = read('parkOld', null); write('parkOld', park); park = old; write('park', park); openPark(); } }) : null,
       twice('Borrar', 'Toca otra vez para borrar', () => { park = null; write('park', null); closeSheet(); })));
   });
 }
-$('park').onclick = openPark;
+$('parkInfo').onclick = () => { if (!parking) openPark(); };
 
 /* ---------- Mantenimiento ---------- */
 const blank = name => ({ name, km: null, date: '', everyKm: null, everyMonths: null });
-let moto = read('moto', { km: null, kmAt: null, items: ['Aceite', 'Engrasar cadena', 'Neumáticos', 'ITV', 'Seguro'].map(blank) });
+let moto = read('moto', { km: null, kmAt: null, items: ['ITV', 'Seguro'].map(blank) });
+// Aceite, cadena y neumáticos los lleva Taller Moto: se quitan los que quedaron sin rellenar.
+moto.items = moto.items.filter(i => !(['Aceite', 'Engrasar cadena', 'Neumáticos'].includes(i.name) && i.km == null && !i.date && !i.everyKm && !i.everyMonths));
+
+/* Taller Moto (github.com/wuade/taller-moto) está en la misma dirección web, así que comparte almacén con el panel.
+   Aquí solo se lee: los datos se cambian en la propia app. Tareas y reglas copiadas de src/data/eliminator500.ts y
+   src/logic/status.ts; si cambian allí, hay que cambiarlas aquí. Campos: id, nombre, km, meses, avisar km, sin montar. */
+const TALLER = '/taller-moto/';
+const TASKS = [['bujias', 'Bujías', 12000, 0, 1000], ['neumaticos', 'Montar neumáticos', 15000, 60, 2000, 1], ['arrastre', 'Montar kit de arrastre', 20000, 0, 2000, 1],
+  ['aceite', 'Aceite y filtro', 6000, 12, 1000], ['cadena', 'Engrasar cadena', 1000, 0, 200], ['pastillas', 'Pastillas y discos', 12000, 12, 1000],
+  ['liquido', 'Líquido de frenos', 24000, 24, 1000], ['aire', 'Filtro de aire', 24000, 0, 2000], ['refrigerante', 'Refrigerante', 36000, 36, 3000],
+  ['latiguillos', 'Latiguillos de freno', 0, 48, 0], ['combustible', 'Filtro de combustible', 24000, 0, 2000], ['valvulas', 'Holgura de válvulas', 24000, 0, 2000]];
+const utcDay = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+function taller() {
+  const d = read('taller-moto:state:v1', null), t = d && (d.state || d);
+  return t && typeof t.km === 'number' && t.log ? t : null;
+}
+function tallerTasks(t) {
+  const now = new Date(), today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return TASKS.map(([id, name, everyKm, months, warnKm, pending]) => {
+    const log = t.log[id] || [];
+    if (!log.length) return { name, level: 1, used: 1, text: 'Nunca registrado', cls: 'warn' };
+    if (pending && !log.some(e => e.km > 0)) return { name, level: 2, used: 0.5, text: 'Comprado, sin montar', cls: 'warn' };
+    const last = log.reduce((a, e) => e.km > a.km || (e.km === a.km && utcDay(e.date) > utcDay(a.date)) ? e : a);
+    const out = []; let used = 0, level = 3;
+    const add = (left, warn, share, text) => { out.push(text); used = Math.max(used, share); if (left <= 0) level = 0; else if (left <= warn) level = Math.min(level, 2); };
+    if (everyKm) { const run = t.km - last.km, left = everyKm - run; add(left, warnKm, run / everyKm, left < 0 ? `Pasado por ${num(-left)} km` : `En ${num(left)} km`); }
+    if (months) {
+      const b = new Date(utcDay(last.date)), y = b.getUTCFullYear(), m = b.getUTCMonth() + months, start = +b;
+      const due = Date.UTC(y, m, Math.min(b.getUTCDate(), new Date(Date.UTC(y, m + 1, 0)).getUTCDate())), left = Math.round((due - today) / 864e5);
+      add(left, 30, (today - start) / (due - start), left < 0 ? `Venció hace ${num(-left)} días` : `En ${num(left)} días`);
+    }
+    return { name, level, used, text: out.map((o, n) => n ? o[0].toLowerCase() + o.slice(1) : o).join(' o '), cls: level === 0 ? 'bad' : level === 2 ? 'warn' : '' };
+  }).sort((a, b) => a.level - b.level || b.used - a.used);
+}
+const currentKm = () => taller()?.km ?? moto.km;
+function openTaller() {
+  sheet('Taller Moto', body => {
+    body.classList.add('frame');
+    body.append(el('iframe', { src: TALLER, title: 'Taller Moto', allow: 'web-share; clipboard-write' }));
+  }, openCare);
+}
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const daysTo = s => Math.round((Date.parse(s + 'T12:00') - Date.parse(iso(new Date()) + 'T12:00')) / 864e5);
 function plusMonths(n) { const d = new Date(), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return iso(d); }
@@ -316,27 +385,35 @@ const saveMoto = () => { write('moto', moto); render(); };
 function state(i) {                     // rank: cuanto más bajo, más urgente; 1 equivale a 30 días o 500 km
   const out = [];
   if (i.date) { const d = daysTo(i.date); out.push({ rank: d / 30, text: d < 0 ? `Caducó hace ${-d} ${d === -1 ? 'día' : 'días'}` : d === 0 ? 'Es hoy' : d === 1 ? 'Mañana' : d < 60 ? `En ${d} días` : 'El ' + new Date(i.date + 'T12:00').toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) }); }
-  if (i.km != null) { const k = moto.km == null ? null : i.km - moto.km; out.push(k == null ? { rank: 900, text: `A los ${num(i.km)} km` } : { rank: k / 500, text: k <= 0 ? `Pasado por ${num(-k)} km` : `En ${num(k)} km` }); }
+  if (i.km != null) { const now = currentKm(), k = now == null ? null : i.km - now; out.push(k == null ? { rank: 900, text: `A los ${num(i.km)} km` } : { rank: k / 500, text: k <= 0 ? `Pasado por ${num(-k)} km` : `En ${num(k)} km` }); }
   if (!out.length) return { rank: 999, text: 'Sin configurar', cls: '' };
   out.sort((a, b) => a.rank - b.rank);
   return { rank: out[0].rank, text: out.map((o, n) => n ? o.text[0].toLowerCase() + o.text.slice(1) : o.text).join(' o '), first: out[0].text, cls: out[0].rank <= 0 ? 'bad' : out[0].rank <= 1 ? 'warn' : '' };
 }
 function drawCare() {
-  const i = moto.items.map(i => ({ i, s: state(i) })).sort((a, b) => a.s.rank - b.s.rank)[0];
-  if (!i || i.s.rank === 999) put('care', 'Sin configurar', 'Aceite, cadena, ITV, seguro');
-  else put('care', i.i.name, i.s.first, i.s.cls);
+  const t = taller(), own = moto.items.map(i => ({ name: i.name, s: state(i) })).filter(x => x.s.rank < 999)
+    .map(({ name, s }) => ({ name, text: s.first, cls: s.cls, level: s.rank <= 0 ? 0 : s.rank <= 1 ? 2 : 3, used: 1 - s.rank / 100 }));
+  const all = [...(t ? tallerTasks(t) : []), ...own].sort((a, b) => a.level - b.level || b.used - a.used);
+  if (!all.length) return put('care', 'Taller Moto', 'Toca para conectarla');
+  const due = all.filter(x => x.level === 0).length, x = all[0];
+  put('care', x.name, due > 1 ? `${x.text} y ${due - 1} más` : x.text, x.cls);
 }
 const number = v => { const n = parseInt(String(v).replace(/\D/g, ''), 10); return Number.isFinite(n) ? n : null; };
 function openCare() {
   sheet('Mantenimiento', body => {
-    const km = el('input', { value: moto.km ?? '', inputMode: 'numeric', placeholder: 'Los que marca la moto', autocomplete: 'off' });
-    km.onchange = () => { moto.km = number(km.value); moto.kmAt = Date.now(); saveMoto(); openCare(); };
-    body.append(el('div', { className: 'form' }, el('label', { className: 'wide' }, moto.km != null && moto.kmAt ? `Kilómetros de la moto (apuntados ${ago(moto.kmAt)})` : 'Kilómetros de la moto', km)));
+    const t = taller();
+    $('tools').append(el('button', { className: 'btn go', textContent: 'Abrir Taller Moto', onclick: openTaller }));
+    if (t) {
+      const days = t.kmDate ? Math.max(0, -daysTo(t.kmDate.slice(0, 10))) : null;
+      body.append(el('p', { className: 'say' + (days >= 14 ? ' warn' : ''), textContent: `${num(t.km)} km${days == null ? '' : days === 0 ? ', apuntados hoy' : days === 1 ? ', apuntados ayer' : `, apuntados hace ${days} días`}${days >= 14 ? '. Actualízalos en Taller Moto.' : ''}` }));
+      for (const x of tallerTasks(t)) body.append(el('button', { className: 'row', onclick: openTaller }, el('div', {}, x.name, el('small', { className: x.cls, textContent: x.text }))));
+    } else body.append(el('p', { className: 'say', textContent: 'Pulsa «Abrir Taller Moto» e importa allí tu copia de seguridad. Después verás aquí lo que toca.' }));
+    body.append(el('h2', { className: 'part', textContent: 'Papeles y otros' }));
     moto.items.map((i, n) => ({ i, n, s: state(i) })).sort((a, b) => a.s.rank - b.s.rank).forEach(({ i, n, s }) =>
       body.append(el('button', { className: 'row', onclick: () => editItem(n) }, el('div', {}, i.name, el('small', { className: s.cls, textContent: s.text })), el('em', { textContent: 'Editar' }))));
     body.append(el('div', { className: 'acts' }, el('button', { className: 'btn', textContent: 'Añadir otro', onclick: () => editItem(-1) }),
       el('button', { className: 'btn', textContent: 'Guardar copia', onclick: backup }), el('button', { className: 'btn', textContent: 'Restaurar copia', onclick: () => $('file').click() })));
-    body.append(el('p', { className: 'say', textContent: 'Los datos están solo en este iPhone. Guarda una copia de vez en cuando.' }));
+    body.append(el('p', { className: 'say', textContent: 'Esta copia guarda los papeles y el aparcamiento. La de los trabajos se hace en Taller Moto.' }));
   });
 }
 function editItem(n) {
@@ -352,13 +429,14 @@ function editItem(n) {
     };
     const done = () => {
       if (!i.everyKm && !i.everyMonths) return toast('Rellena cada cuánto se repite para calcular la próxima vez');
-      if (i.everyKm && moto.km == null) return toast('Apunta antes los kilómetros de la moto');
-      i.km = i.everyKm ? moto.km + i.everyKm : null; i.date = i.everyMonths ? plusMonths(i.everyMonths) : ''; keep('Próxima vez calculada');
+      const now = currentKm();
+      if (i.everyKm && now == null) return toast('Apunta antes los kilómetros en Taller Moto');
+      i.km = i.everyKm ? now + i.everyKm : null; i.date = i.everyMonths ? plusMonths(i.everyMonths) : ''; keep('Próxima vez calculada');
     };
     body.append(el('div', { className: 'acts' }, el('button', { className: 'btn go', textContent: 'Guardar', onclick: () => keep('Guardado') }),
       n < 0 ? null : el('button', { className: 'btn', textContent: 'Hecho hoy', onclick: done }),
       n < 0 ? null : twice('Borrar', 'Toca otra vez para borrar', () => { moto.items.splice(n, 1); saveMoto(); openCare(); })));
-    body.append(el('p', { className: 'say', textContent: 'Mira en el manual de tu moto cada cuánto toca. «Hecho hoy» calcula la próxima vez.' }));
+    body.append(el('p', { className: 'say', textContent: '«Hecho hoy» calcula la próxima vez con lo que pongas en «Repetir cada».' }));
   }, openCare);
 }
 $('care').onclick = openCare;
@@ -375,7 +453,7 @@ $('file').onchange = async e => {
     const j = JSON.parse(await f.text()); if (j.app !== 'panel-moto' || !Array.isArray(j.moto?.items)) throw 0;
     const n = v => typeof v === 'number' && isFinite(v) ? v : null;
     moto = { km: n(j.moto.km), kmAt: n(j.moto.kmAt), items: j.moto.items.slice(0, 100).map(i => ({ name: String(i.name || '').slice(0, 30), km: n(i.km), date: /^\d{4}-\d\d-\d\d$/.test(i.date) ? i.date : '', everyKm: n(i.everyKm), everyMonths: n(i.everyMonths) })) };
-    if (n(j.park?.lat) != null && n(j.park.lon) != null) { park = { lat: j.park.lat, lon: j.park.lon, acc: n(j.park.acc) ?? 0, t: n(j.park.t) ?? Date.now(), note: String(j.park.note || '') }; write('park', park); }
+    if (n(j.park?.lat) != null && n(j.park.lon) != null) { park = { lat: j.park.lat, lon: j.park.lon, acc: n(j.park.acc) ?? 0, t: n(j.park.t) ?? Date.now(), note: String(j.park.note || '').slice(0, 80), addr: String(j.park.addr || ''), city: String(j.park.city || '') }; write('park', park); }
     if (j.fuel === '95' || j.fuel === '98') { fuel = j.fuel; write('fuel', fuel); }
     saveMoto(); toast('Copia restaurada'); openCare();
   } catch { toast('Ese archivo no es una copia de este panel'); }
@@ -383,8 +461,8 @@ $('file').onchange = async e => {
 
 /* ---------- Pantalla ---------- */
 let goBack = null;
-function sheet(title, fill, back) { goBack = back || closeSheet; $('title').textContent = title; $('tools').replaceChildren(); $('body').replaceChildren(); $('body').scrollTop = 0; $('sheet').hidden = false; fill($('body')); }
-function closeSheet() { document.activeElement?.blur(); $('sheet').hidden = true; render(); }
+function sheet(title, fill, back) { goBack = back || closeSheet; $('title').textContent = title; $('tools').replaceChildren(); $('body').replaceChildren(); $('body').classList.remove('frame'); $('body').scrollTop = 0; $('sheet').hidden = false; fill($('body')); }
+function closeSheet() { document.activeElement?.blur(); $('sheet').hidden = true; $('body').replaceChildren(); render(); }
 $('back').onclick = () => goBack();
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('sheet').hidden) goBack(); });
 function twice(text, ask, action) {
