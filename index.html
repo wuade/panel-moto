@@ -345,7 +345,7 @@ moto.items = moto.items.filter(i => !(['Aceite', 'Engrasar cadena', 'Neumáticos
    src/logic/status.ts; si cambian allí, hay que cambiarlas aquí. Campos: id, nombre, km, meses, avisar km, sin montar. */
 const TALLER = '/taller-moto/';
 const TASKS = [['bujias', 'Bujías', 12000, 0, 1000], ['neumaticos', 'Montar neumáticos', 15000, 60, 2000, 1], ['arrastre', 'Montar kit de arrastre', 20000, 0, 2000, 1],
-  ['aceite', 'Aceite y filtro', 6000, 12, 1000], ['cadena', 'Engrasar cadena', 1000, 0, 200], ['pastillas', 'Pastillas y discos', 12000, 12, 1000],
+  ['aceite', 'Aceite y filtro', 6000, 12, 1000], ['cadena', 'Engrasar cadena', 500, 0, 100], ['pastillas', 'Pastillas y discos', 12000, 12, 1000],
   ['liquido', 'Líquido de frenos', 24000, 24, 1000], ['aire', 'Filtro de aire', 24000, 0, 2000], ['refrigerante', 'Refrigerante', 36000, 36, 3000],
   ['latiguillos', 'Latiguillos de freno', 0, 48, 0], ['combustible', 'Filtro de combustible', 24000, 0, 2000], ['valvulas', 'Holgura de válvulas', 24000, 0, 2000]];
 const utcDay = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
